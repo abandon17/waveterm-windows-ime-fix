@@ -1,0 +1,137 @@
+diff --git a/emain/emain-window.ts b/emain/emain-window.ts
+index c5620ae39dc25cc5112e693019718b1b90fe22ca..cebabb6ade6bb3f77c4592f2f53d0e0a4e1a7b86 100644
+--- a/emain/emain-window.ts
++++ b/emain/emain-window.ts
+@@ -952,6 +952,16 @@ export async function relaunchBrowserWindows() {
+     for (const win of wins) {
+         console.log("show window", win.waveWindowId);
+         win.show();
++        if (unamePlatform === "win32" && isFirstRelaunch && win.waveWindowId === primaryWindowId && win.isFocused()) {
++            // A view focused before show() can report focus while Windows TSF has no focused document.
++            // Reattach the same view after native activation so Chromium registers its text input client.
++            const tabView = win.activeTabView;
++            if (tabView && !tabView.isDestroyed && tabView.webContents.isFocused()) {
++                win.contentView.removeChildView(tabView);
++                win.contentView.addChildView(tabView);
++                tabView.webContents.focus();
++            }
++        }
+     }
+ }
+ 
+diff --git a/frontend/app/view/term/termwrap.test.ts b/frontend/app/view/term/termwrap.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0c588233d4629a865e6b9aea28003c15e684e675
+--- /dev/null
++++ b/frontend/app/view/term/termwrap.test.ts
+@@ -0,0 +1,43 @@
++// Copyright 2026, Command Line Inc.
++// SPDX-License-Identifier: Apache-2.0
++
++import { describe, expect, it, vi } from "vitest";
++import { TermWrap } from "./termwrap";
++
++vi.mock("@/app/store/wps", () => ({ getFileSubject: () => ({ subscribe: vi.fn() }) }));
++vi.mock("@/app/store/wshclientapi", () => ({ RpcApi: { GetRTInfoCommand: async () => null } }));
++vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: {} }));
++vi.mock("@/store/global", () => ({
++    globalStore: { set: vi.fn() },
++    getSettingsKeyAtom: vi.fn(),
++    WOS: { makeORef: vi.fn() },
++}));
++vi.mock("@/store/services", () => ({}));
++vi.mock("@/util/platformutil", () => ({ isWindows: () => true }));
++vi.mock("./osc-handlers", () => ({}));
++
++describe("Windows terminal startup", () => {
++    it("starts the shell once after replay, even when the view is resized during startup", async () => {
++        const term = Object.create(TermWrap.prototype);
++        const start = vi.fn(() => expect(term.loaded).toBe(true));
++        Object.assign(term, {
++            loaded: false,
++            hasResized: false,
++            toDispose: [],
++            terminal: { rows: 80, cols: 292, onData: vi.fn(), onSelectionChange: vi.fn() },
++            fitAddon: { fit: vi.fn() },
++            resyncController: start,
++            runProcessIdleTimeout: vi.fn(),
++            loadInitialTerminalData: async () => {
++                term.handleResize();
++                expect(start).not.toHaveBeenCalled();
++            },
++        });
++        term.handleResize();
++        expect(start).not.toHaveBeenCalled();
++        await term.initTerminal();
++        expect(start).toHaveBeenCalledOnce();
++        term.handleResize();
++        expect(start).toHaveBeenCalledOnce();
++    });
++});
+diff --git a/frontend/app/view/term/termwrap.ts b/frontend/app/view/term/termwrap.ts
+index 956d5fc9e2464de84b26c04f9e33e1cc99e644e9..1fe3bf55821d87c3f9ac60567da4024b2b66514f 100644
+--- a/frontend/app/view/term/termwrap.ts
++++ b/frontend/app/view/term/termwrap.ts
+@@ -17,7 +17,7 @@ import {
+     WOS,
+ } from "@/store/global";
+ import * as services from "@/store/services";
+-import { PLATFORM, PlatformMacOS } from "@/util/platformutil";
++import { isWindows, PLATFORM, PlatformMacOS } from "@/util/platformutil";
+ import { base64ToArray, fireAndForget } from "@/util/util";
+ import { FitAddon } from "@xterm/addon-fit";
+ import { SearchAddon } from "@xterm/addon-search";
+@@ -87,6 +87,7 @@ export class TermWrap {
+     serializeAddon: SerializeAddon;
+     mainFileSubject: SubjectWithRef<WSFileEventData>;
+     loaded: boolean;
++    private disposed = false;
+     heldData: Uint8Array[];
+     handleResize_debounced: () => void;
+     hasResized: boolean;
+@@ -427,11 +428,17 @@ export class TermWrap {
+             await this.loadInitialTerminalData();
+         } finally {
+             this.loaded = true;
++            // ConPTY can send the banner and its line break while xterm is still replaying
++            // history. Start the shell after replay so absolute cursor moves match the prompt.
++            if (isWindows() && !this.disposed) {
++                this.handleResize();
++            }
+         }
+         this.runProcessIdleTimeout();
+     }
+ 
+     dispose() {
++        this.disposed = true;
+         this.promptMarkers.forEach((marker) => {
+             try {
+                 marker.dispose();
+@@ -527,7 +534,7 @@ export class TermWrap {
+                     this.terminal.resize(fileTermSize.cols, fileTermSize.rows);
+                     didResize = true;
+                 }
+-                this.doTerminalWrite(cacheData, ptyOffset);
++                await this.doTerminalWrite(cacheData, ptyOffset);
+                 if (didResize) {
+                     this.terminal.resize(curTermSize.cols, curTermSize.rows);
+                 }
+@@ -557,6 +564,9 @@ export class TermWrap {
+     }
+ 
+     handleResize() {
++        if (this.disposed) {
++            return;
++        }
+         const oldRows = this.terminal.rows;
+         const oldCols = this.terminal.cols;
+         this.fitAddon.fit();
+@@ -571,7 +581,7 @@ export class TermWrap {
+             RpcApi.ControllerInputCommand(TabRpcClient, { blockid: this.blockId, termsize: termSize });
+         }
+         dlog("resize", `${this.terminal.rows}x${this.terminal.cols}`, `${oldRows}x${oldCols}`, this.hasResized);
+-        if (!this.hasResized) {
++        if (!this.hasResized && (!isWindows() || this.loaded)) {
+             this.hasResized = true;
+             this.resyncController("initial resize");
+         }

@@ -1,0 +1,9 @@
+*.exe
+*.asar*
+*.log
+*.tmp
+*.undo
+*.lnk
+*.zip
+node_modules/
+profile/

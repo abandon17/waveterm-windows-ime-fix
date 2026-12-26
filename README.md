@@ -2,11 +2,20 @@
 
 适用于 **Windows x64 的 Wave 0.14.5 指定构建**。这是 [PR #3658](https://github.com/wavetermdev/waveterm/pull/3658) 的非官方本地补丁。脚本只用 PowerShell 5.1 或 7，在本机根据已安装的原包生成修复包。仓库不含 Wave 安装程序、用户配置和终端记录。
 
-## 给另一台电脑上的 Codex
+## 获取补丁
 
-在 Wave 外打开 Codex，使用有权读取此私有仓库的 GitHub 账号。可以直接发下面这段。
+这是公开仓库，无需登录 GitHub。在 Wave 外打开 PowerShell，运行以下命令，或[下载 ZIP](https://github.com/abandon17/waveterm-windows-ime-fix/archive/refs/heads/main.zip) 并解压到本地。
 
-> 用 gh repo clone abandon17/waveterm-windows-ime-fix 获取仓库，读 AGENTS.md 和 README.md。检查这台 Windows 电脑上的 Wave，修复首次中文候选框错位和 PowerShell 首行重影。先检查版本、哈希及进程，再做 Verify。匹配且确认是这两种症状时，在我正常退出 Wave 后备份安装，复核哈希，告诉我如何验证和恢复。不要强关进程。版本不同就停止覆盖，对照 3658.patch 检查上游并说明差异。如果同一行实际输入了两次，单独排查。
+```powershell
+git clone https://github.com/abandon17/waveterm-windows-ime-fix.git
+Set-Location waveterm-windows-ime-fix
+```
+
+### 交给 Codex 处理
+
+如果还没有下载仓库，可以在 Wave 外打开 Codex，直接发送以下内容。
+
+> 用 `git clone https://github.com/abandon17/waveterm-windows-ime-fix.git` 获取仓库，读 AGENTS.md 和 README.md。检查这台 Windows 电脑上的 Wave，修复首次中文候选框错位和 PowerShell 首行重影。先检查版本、哈希及进程，再做 Verify。匹配且确认是这两种症状时，在我正常退出 Wave 后备份安装，复核哈希，告诉我如何验证和恢复。不要强关进程。版本不同就停止覆盖，对照 3658.patch 检查上游并说明差异。如果同一行实际输入了两次，单独排查。
 
 ## 先辨认现象
 
